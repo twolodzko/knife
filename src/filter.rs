@@ -1,9 +1,5 @@
 use crate::parser::{self, Error};
-use std::{
-    cmp::Ordering,
-    iter::{Enumerate, Skip, Take},
-    str::FromStr,
-};
+use std::{cmp::Ordering, str::FromStr};
 
 /// The indexes to be matched
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -32,17 +28,16 @@ impl Pattern {
     }
 }
 
-/// Matches the pattern iteratively, in linear time or faster
+/// Filter the pattern iteratively, in linear time or faster
 #[derive(Debug, PartialEq, Clone)]
-pub struct Matcher {
+pub struct Filter {
     position: usize,
     pattern: Vec<Pattern>,
     min: usize,
     max: usize,
 }
 
-impl Matcher {
-    /// Create new `Matcher`
+impl Filter {
     pub fn new(mut pattern: Vec<Pattern>) -> Self {
         // the patterns need to be sorted if we want to iterate over them
         pattern.sort_by_key(|x| x.min());
@@ -60,9 +55,13 @@ impl Matcher {
     }
 
     /// Filter specific fields from a string
-    pub fn filter<'a>(&mut self, chunks: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
+    pub fn filter<T>(&mut self, iter: impl Iterator<Item = T>) -> impl Iterator<Item = T> {
         self.position = 0;
-        self.iter(chunks).collect()
+        iter.enumerate()
+            // optimization: skip indexes outside of the range of any pattern
+            .take(self.max.saturating_add(1))
+            .skip(self.min)
+            .filter_map(|(i, v)| if self.contains(i) { Some(v) } else { None })
     }
 
     /// Check if pattern contains the `index`
@@ -107,52 +106,9 @@ impl Matcher {
             }
         }
     }
-
-    /// Take iterator and return an iterator returning only the items matching the pattern
-    #[inline]
-    pub fn iter<'a, I>(&'a mut self, iterable: I) -> Filter<'a, I>
-    where
-        I: Iterator,
-    {
-        Filter::new(self, iterable)
-    }
 }
 
-/// Iterator returning the items filtered using the `Matcher`
-pub struct Filter<'a, I>
-where
-    I: Iterator,
-{
-    matcher: &'a mut Matcher,
-    iterable: Skip<Take<Enumerate<I>>>,
-}
-
-impl<'a, I: Iterator> Filter<'a, I> {
-    fn new(matcher: &'a mut Matcher, iterable: I) -> Self {
-        let iterable = iterable
-            .enumerate()
-            // optimization: skip indexes outside of the range of any pattern
-            .take(matcher.max.saturating_add(1))
-            .skip(matcher.min);
-        Self { matcher, iterable }
-    }
-}
-
-impl<'a, I: Iterator> Iterator for Filter<'a, I> {
-    type Item = I::Item;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        let (index, value) = self.iterable.next()?;
-        if self.matcher.contains(index) {
-            Some(value)
-        } else {
-            // skip this item, try the next one
-            self.next()
-        }
-    }
-}
-
-impl FromStr for Matcher {
+impl FromStr for Filter {
     type Err = Error;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
@@ -163,7 +119,7 @@ impl FromStr for Matcher {
 #[cfg(test)]
 mod tests {
     use super::{
-        Matcher,
+        Filter,
         Pattern::{self, Range, Value},
     };
     use std::str::FromStr;
@@ -189,39 +145,39 @@ mod tests {
     #[test_case(&[Range(1, 3), Value(5), Range(6, 7)], 5, true; "matched by value in mixed patterns")]
     #[test_case(&[Range(1, 3), Value(5), Range(6, 7)], 6, true; "matched by second range in mixed patterns")]
     fn contains(pattern: &[Pattern], example: usize, expected: bool) {
-        let mut matcher = Matcher::new(pattern.to_vec());
-        assert_eq!(matcher.contains(example), expected);
+        let mut filter = Filter::new(pattern.to_vec());
+        assert_eq!(filter.contains(example), expected);
     }
 
     #[test]
     fn lower_than_any_value() {
-        let mut matcher = Matcher::new(vec![Value(1), Value(2), Value(3)]);
-        assert!(!matcher.contains(0), "not matched");
-        assert_eq!(matcher.position, 0, "index not incremented");
+        let mut filter = Filter::new(vec![Value(1), Value(2), Value(3)]);
+        assert!(!filter.contains(0), "not matched");
+        assert_eq!(filter.position, 0, "index not incremented");
     }
 
     #[test]
     fn higher_than_any_value() {
-        let mut matcher = Matcher::new(vec![Value(1), Value(2), Value(3)]);
-        assert!(!matcher.contains(6), "not matched");
-        assert_eq!(matcher.position, 3, "index was incremented");
+        let mut filter = Filter::new(vec![Value(1), Value(2), Value(3)]);
+        assert!(!filter.contains(6), "not matched");
+        assert_eq!(filter.position, 3, "index was incremented");
 
-        assert!(!matcher.contains(7), "not matched");
-        assert_eq!(matcher.position, 3, "index was not incremented again");
+        assert!(!filter.contains(7), "not matched");
+        assert_eq!(filter.position, 3, "index was not incremented again");
     }
 
     #[test]
     fn patterns_overlap() {
-        let mut matcher = Matcher::new(vec![Value(2), Value(2), Value(2)]);
+        let mut filter = Filter::new(vec![Value(2), Value(2), Value(2)]);
 
-        assert!(matcher.contains(2), "first value was correctly matched");
-        assert_eq!(matcher.position, 1, "index was incremented");
+        assert!(filter.contains(2), "first value was correctly matched");
+        assert_eq!(filter.position, 1, "index was incremented");
 
         assert!(
-            !matcher.contains(3),
+            !filter.contains(3),
             "second value was correctly not matched"
         );
-        assert_eq!(matcher.position, 3, "indexes were skipped as expected");
+        assert_eq!(filter.position, 3, "indexes were skipped as expected");
     }
 
     #[test_case(&[], &[false, false, false, false, false, false, false, false, false, false]; "empty")]
@@ -265,8 +221,8 @@ mod tests {
         "edge case pattern")
     ]
     fn match_whole_pattern(pattern: &[Pattern], expected: &[bool]) {
-        let mut matcher = Matcher::new(pattern.to_vec());
-        let result: Vec<bool> = (0..=9).map(|x| matcher.contains(x)).collect();
+        let mut filter = Filter::new(pattern.to_vec());
+        let result: Vec<bool> = (0..=9).map(|x| filter.contains(x)).collect();
         assert_eq!(&result, expected);
     }
 
@@ -276,9 +232,8 @@ mod tests {
     #[test_case(&[Range(7, 12)], &[7, 8, 9]; "range exceeds input")]
     #[test_case(&[Range(2, 4), Range(7, 8)], &[2, 3, 4, 7, 8]; "two ranges")]
     fn filter(pattern: &[Pattern], expected: &[u32]) {
-        let matcher = &mut Matcher::new(pattern.to_vec());
-        let filter = matcher.iter(0..=9);
-        let result: Vec<u32> = filter.collect();
+        let mut filter = Filter::new(pattern.to_vec());
+        let result: Vec<u32> = filter.filter(0..=9).collect();
         assert_eq!(result, expected);
     }
 
@@ -289,8 +244,8 @@ mod tests {
     #[test_case("4-", "Mary had a little lamb.", &["little", "lamb."]; "take tail")]
     #[test_case("5", "Mary had a little lamb.", &["lamb."]; "last one")]
     fn extract(spec: &str, example: &str, expected: &[&str]) {
-        let knife = &mut Matcher::from_str(spec).unwrap();
+        let knife = &mut Filter::from_str(spec).unwrap();
         let chunks = example.split_whitespace();
-        assert_eq!(knife.filter(chunks), expected);
+        assert_eq!(knife.filter(chunks).collect::<Vec<_>>(), expected);
     }
 }

@@ -1,4 +1,4 @@
-use crate::matcher::Pattern::{self, Range, Value};
+use crate::filter::Pattern::{self, Range, Value};
 use std::{cmp::Ordering, fmt::Display};
 
 const MIN: usize = 1;
@@ -137,7 +137,7 @@ pub fn from_str(s: &str) -> Result<Vec<Pattern>, Error> {
 #[cfg(test)]
 mod tests {
     use super::Error;
-    use crate::matcher::Pattern::{self, Range, Value};
+    use crate::filter::Pattern::{self, Range, Value};
     use test_case::test_case;
 
     #[test_case(&[], None; "empty")]
