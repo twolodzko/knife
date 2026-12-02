@@ -59,7 +59,7 @@ impl Pattern {
 
 /// Try parsing characters as an integer
 #[inline]
-fn try_parse_usize(chars: &[char]) -> Option<usize> {
+fn try_parse_usize(chars: &[u8]) -> Option<usize> {
     if chars.is_empty() {
         return None;
     }
@@ -67,7 +67,11 @@ fn try_parse_usize(chars: &[char]) -> Option<usize> {
     // because the parser below only allows numbers in the main for loop
     debug_assert!(chars.iter().all(|c| c.is_ascii_digit()));
 
-    Some(chars.iter().fold(0, |acc, c| acc * 10 + *c as usize - 48))
+    Some(
+        chars
+            .iter()
+            .fold(0, |acc, c| acc * 10 + (c - b'0') as usize),
+    )
 }
 
 /// Parse patterns from a string
@@ -76,7 +80,7 @@ pub fn from_str(s: &str) -> Result<Vec<Pattern>, Error> {
     #[inline]
     fn collect(
         patterns: &mut Vec<Pattern>,
-        digits: &[char],
+        digits: &[u8],
         range_start: usize,
         is_range: bool,
     ) -> Result<(), Error> {
@@ -97,19 +101,19 @@ pub fn from_str(s: &str) -> Result<Vec<Pattern>, Error> {
     let mut is_range = false;
 
     // the parser
-    for c in s.chars() {
-        match c {
-            '0'..='9' => {
+    for b in s.as_bytes() {
+        match b {
+            b'0'..=b'9' => {
                 // collect the digits
-                digits.push(c)
+                digits.push(*b)
             }
-            '-' | ':' => {
+            b'-' | b':' => {
                 // it is a range, try parsing the lower bound and start parsing the upper bound
                 range_start = try_parse_usize(&digits).unwrap_or(MIN);
                 digits.clear();
                 is_range = true;
             }
-            ',' => {
+            b',' => {
                 // collect previous value and start parsing new one
                 collect(&mut patterns, &digits, range_start, is_range)?;
                 digits.clear();
@@ -117,7 +121,7 @@ pub fn from_str(s: &str) -> Result<Vec<Pattern>, Error> {
                 is_range = false;
             }
             c => {
-                if !c.is_whitespace() {
+                if !c.is_ascii_whitespace() {
                     return Err(Error::CannotParse);
                 }
             }
@@ -141,12 +145,12 @@ mod tests {
     use test_case::test_case;
 
     #[test_case(&[], None; "empty")]
-    #[test_case(&['0'], Some(0); "zero")]
-    #[test_case(&['9', '9'], Some(99); "ninety-nine")]
-    #[test_case(&['7'], Some(7); "single digit")]
-    #[test_case(&['4', '2'], Some(42); "two digits")]
-    #[test_case(&['1', '0', '3', '7'], Some(1037); "four digits")]
-    fn try_parse_usize(input: &[char], expected: Option<usize>) {
+    #[test_case(&[b'0'], Some(0); "zero")]
+    #[test_case(&[b'9', b'9'], Some(99); "ninety-nine")]
+    #[test_case(&[b'7'], Some(7); "single digit")]
+    #[test_case(&[b'4', b'2'], Some(42); "two digits")]
+    #[test_case(&[b'1', b'0', b'3', b'7'], Some(1037); "four digits")]
+    fn try_parse_usize(input: &[u8], expected: Option<usize>) {
         assert_eq!(super::try_parse_usize(input), expected);
     }
 
