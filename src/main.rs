@@ -1,15 +1,14 @@
-mod knife;
 mod matcher;
 mod parser;
 
 use clap::Parser;
-use knife::Knife;
+use matcher::Matcher;
 use std::{
     fs::File,
     io::{self, BufRead, BufReader, Read, Write},
     path::PathBuf,
 };
-use unescape::unescape;
+use unescaper::unescape;
 
 const DETAILS: &str = color_print::cstr!(
     "<u><s>Details:</s></u>
@@ -39,7 +38,7 @@ struct Args {
 
     /// Select those fields, for example, 1,3-5 means fields 1, 3, 4, and 5.
     #[arg(allow_hyphen_values = true)]
-    fields: Knife,
+    fields: Matcher,
 
     /// Paths to the files to process, if not given, use Stdin.
     #[arg(trailing_var_arg(true))]
@@ -49,7 +48,7 @@ struct Args {
 type Reader = BufReader<Box<dyn Read>>;
 
 #[inline]
-fn process_lines(reader: Reader, out: &mut io::StdoutLock, knife: &Knife, sep: &str) {
+fn process_lines(reader: Reader, out: &mut io::StdoutLock, matcher: &mut Matcher, sep: &str) {
     reader
         .lines()
         .filter_map(|line| {
@@ -63,7 +62,8 @@ fn process_lines(reader: Reader, out: &mut io::StdoutLock, knife: &Knife, sep: &
             }
         })
         .for_each(|ref line| {
-            let fields = knife.extract(line).join(sep);
+            let chunks = line.split_whitespace();
+            let fields = matcher.filter(chunks).join(sep);
             if let Err(err) = writeln!(out, "{}", fields) {
                 eprintln!("{}", err)
             }
@@ -76,10 +76,11 @@ fn main() {
 
     let mut reader: Reader;
     let mut out = io::stdout().lock();
+    let mut matcher = args.fields;
 
     if args.file.is_empty() {
         reader = BufReader::new(Box::new(io::stdin()));
-        process_lines(reader, &mut out, &args.fields, &sep);
+        process_lines(reader, &mut out, &mut matcher, &sep);
     } else {
         for path in &args.file {
             reader = match File::open(path) {
@@ -89,7 +90,7 @@ fn main() {
                     std::process::exit(1);
                 }
             };
-            process_lines(reader, &mut out, &args.fields, &sep);
+            process_lines(reader, &mut out, &mut matcher, &sep);
         }
     }
 }

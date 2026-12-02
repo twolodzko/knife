@@ -1,6 +1,8 @@
+use crate::parser::{self, Error};
 use std::{
     cmp::Ordering,
     iter::{Enumerate, Skip, Take},
+    str::FromStr,
 };
 
 /// The indexes to be matched
@@ -57,19 +59,20 @@ impl Matcher {
         }
     }
 
-    /// Check if pattern contains the `index`
-    #[inline]
-    fn contains(&mut self, index: usize) -> bool {
-        use Pattern::{Range, Value};
+    /// Filter specific fields from a string
+    pub fn filter<'a>(&mut self, chunks: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
+        self.position = 0;
+        self.iter(chunks).collect()
+    }
 
-        if self.position >= self.pattern.len() {
+    /// Check if pattern contains the `index`
+    fn contains(&mut self, index: usize) -> bool {
+        let Some(pattern) = self.pattern.get(self.position) else {
             // exhausted the patterns
             return false;
-        }
-
-        let pattern = self.pattern[self.position];
+        };
         match pattern {
-            Value(ref val) => match index.cmp(val) {
+            Pattern::Value(val) => match index.cmp(val) {
                 Ordering::Less => {
                     // index is not yet there
                     false
@@ -85,14 +88,14 @@ impl Matcher {
                     self.contains(index)
                 }
             },
-            Range(min, max) => {
-                if index < min {
+            Pattern::Range(min, max) => {
+                if index < *min {
                     // index is not yet there
                     false
-                } else if index < max {
+                } else if index < *max {
                     // within the range
                     true
-                } else if index == max {
+                } else if index == *max {
                     // reached the boundary, move to the next pattern
                     self.position += 1;
                     true
@@ -107,7 +110,7 @@ impl Matcher {
 
     /// Take iterator and return an iterator returning only the items matching the pattern
     #[inline]
-    pub fn iter<I>(self, iterable: I) -> Filter<I>
+    pub fn iter<'a, I>(&'a mut self, iterable: I) -> Filter<'a, I>
     where
         I: Iterator,
     {
@@ -116,16 +119,16 @@ impl Matcher {
 }
 
 /// Iterator returning the items filtered using the `Matcher`
-pub struct Filter<I>
+pub struct Filter<'a, I>
 where
     I: Iterator,
 {
-    matcher: Matcher,
+    matcher: &'a mut Matcher,
     iterable: Skip<Take<Enumerate<I>>>,
 }
 
-impl<I: Iterator> Filter<I> {
-    fn new(matcher: Matcher, iterable: I) -> Self {
+impl<'a, I: Iterator> Filter<'a, I> {
+    fn new(matcher: &'a mut Matcher, iterable: I) -> Self {
         let iterable = iterable
             .enumerate()
             // optimization: skip indexes outside of the range of any pattern
@@ -135,7 +138,7 @@ impl<I: Iterator> Filter<I> {
     }
 }
 
-impl<I: Iterator> Iterator for Filter<I> {
+impl<'a, I: Iterator> Iterator for Filter<'a, I> {
     type Item = I::Item;
 
     fn next(&mut self) -> Option<Self::Item> {
@@ -149,12 +152,21 @@ impl<I: Iterator> Iterator for Filter<I> {
     }
 }
 
+impl FromStr for Matcher {
+    type Err = Error;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Ok(Self::new(parser::from_str(s)?))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
         Matcher,
         Pattern::{self, Range, Value},
     };
+    use std::str::FromStr;
     use test_case::test_case;
 
     #[test_case(&[], 0, false; "empty")]
@@ -264,9 +276,21 @@ mod tests {
     #[test_case(&[Range(7, 12)], &[7, 8, 9]; "range exceeds input")]
     #[test_case(&[Range(2, 4), Range(7, 8)], &[2, 3, 4, 7, 8]; "two ranges")]
     fn filter(pattern: &[Pattern], expected: &[u32]) {
-        let matcher = Matcher::new(pattern.to_vec());
+        let matcher = &mut Matcher::new(pattern.to_vec());
         let filter = matcher.iter(0..=9);
         let result: Vec<u32> = filter.collect();
         assert_eq!(result, expected);
+    }
+
+    #[test_case("1", "Mary had a little lamb.", &["Mary"]; "single field exists")]
+    #[test_case("10", "Mary had a little lamb.", &[]; "field does not exist")]
+    #[test_case("3-4", "Mary had a little lamb.", &["a", "little"]; "exists in range")]
+    #[test_case("1, 3-4", "Mary had a little lamb.", &["Mary", "a", "little"]; "exists in mixed")]
+    #[test_case("4-", "Mary had a little lamb.", &["little", "lamb."]; "take tail")]
+    #[test_case("5", "Mary had a little lamb.", &["lamb."]; "last one")]
+    fn extract(spec: &str, example: &str, expected: &[&str]) {
+        let knife = &mut Matcher::from_str(spec).unwrap();
+        let chunks = example.split_whitespace();
+        assert_eq!(knife.filter(chunks), expected);
     }
 }
