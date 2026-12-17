@@ -7,7 +7,7 @@ use filter::Filter;
 use split::Split;
 use std::{
     fs::File,
-    io::{self, BufRead, BufReader, Read, Write},
+    io::{self, BufRead, BufReader, BufWriter, Read, StdoutLock, Write},
     path::PathBuf,
 };
 use unescaper::unescape;
@@ -63,55 +63,76 @@ struct Args {
 }
 
 type Reader = BufReader<Box<dyn Read>>;
+type Writer<'a> = BufWriter<StdoutLock<'a>>;
 
 #[inline]
 fn process_lines(
-    reader: Reader,
-    out: &mut io::StdoutLock,
+    reader: &mut Reader,
+    writer: &mut Writer,
     filter: &mut Filter,
     sep: &str,
     delim: &Split,
 ) {
-    reader
-        .lines()
-        .filter_map(|line| {
-            match line {
-                Ok(line) => Some(line),
-                Err(err) => {
-                    // print errors to stderr and carry on
-                    eprintln!("{}", err);
-                    None
+    use Split::*;
+
+    let mut buffer = String::new();
+    macro_rules! collect {
+        ($iter:expr) => {
+            if let Some(first) = $iter.next() {
+                buffer.push_str(first);
+                for s in $iter {
+                    buffer.push_str(sep);
+                    buffer.push_str(s);
                 }
             }
-        })
-        .for_each(|ref line| {
-            use Split::*;
-            let fields = match delim {
-                Chars => {
-                    let fields = filter.filter(line.chars());
-                    if sep.is_empty() {
-                        fields.collect()
-                    } else {
-                        let mut s = fields
-                            .fold(String::new(), |mut acc, c| {
-                                acc.push(c);
-                                acc.push_str(sep);
-                                acc
-                            })
-                            .to_string();
-                        if !s.is_empty() {
-                            s.truncate(s.len() - sep.len());
-                        }
-                        s
+        };
+    }
+
+    let mut line = String::new();
+    loop {
+        line.clear();
+        match reader.read_line(&mut line) {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(err) => {
+                eprintln!("{}", err);
+                continue;
+            }
+        }
+        if line.ends_with('\n') {
+            line.pop();
+            if line.ends_with('\r') {
+                line.pop();
+            }
+        }
+
+        buffer.clear();
+
+        match delim {
+            Chars => {
+                let mut iter = filter.filter(line.chars());
+                if let Some(first) = iter.next() {
+                    buffer.push(first);
+                    for c in iter {
+                        buffer.push_str(sep);
+                        buffer.push(c);
                     }
                 }
-                Spaces => iter_join(filter.filter(line.split_whitespace()), sep),
-                Delim(d) => iter_join(filter.filter(line.split(d)), sep),
-            };
-            if let Err(err) = writeln!(out, "{}", fields) {
-                eprintln!("{}", err)
             }
-        })
+            Spaces => {
+                let mut iter = filter.filter(line.split_whitespace());
+                collect!(iter)
+            }
+            Delim(d) => {
+                let mut iter = filter.filter(line.split(d));
+                collect!(iter)
+            }
+        }
+
+        if let Err(err) = writeln!(writer, "{}", buffer) {
+            eprintln!("{}", err);
+        }
+    }
 }
 
 fn main() {
@@ -129,12 +150,12 @@ fn main() {
     };
 
     let mut reader: Reader;
-    let mut out = io::stdout().lock();
+    let mut writer = BufWriter::new(io::stdout().lock());
     let mut filter = args.fields;
 
     if args.file.is_empty() {
         reader = BufReader::new(Box::new(io::stdin()));
-        process_lines(reader, &mut out, &mut filter, &sep, &delim);
+        process_lines(&mut reader, &mut writer, &mut filter, &sep, &delim);
     } else {
         for path in &args.file {
             reader = match File::open(path) {
@@ -144,21 +165,7 @@ fn main() {
                     std::process::exit(1);
                 }
             };
-            process_lines(reader, &mut out, &mut filter, &sep, &delim);
+            process_lines(&mut reader, &mut writer, &mut filter, &sep, &delim);
         }
     }
-}
-
-fn iter_join<'a>(iter: impl Iterator<Item = &'a str>, sep: &str) -> String {
-    let mut s = iter
-        .fold(String::new(), |mut acc, s| {
-            acc.push_str(s);
-            acc.push_str(sep);
-            acc
-        })
-        .to_string();
-    if !s.is_empty() {
-        s.truncate(s.len() - sep.len());
-    }
-    s
 }
