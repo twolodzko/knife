@@ -76,6 +76,8 @@ fn process_lines(
     use Split::*;
 
     let mut buffer = String::new();
+    let mut line = String::new();
+
     macro_rules! collect {
         ($iter:expr) => {
             if let Some(first) = $iter.next() {
@@ -88,9 +90,10 @@ fn process_lines(
         };
     }
 
-    let mut line = String::new();
     loop {
         line.clear();
+        buffer.clear();
+
         match reader.read_line(&mut line) {
             Ok(0) => break,
             Ok(_) => {}
@@ -105,8 +108,6 @@ fn process_lines(
                 line.pop();
             }
         }
-
-        buffer.clear();
 
         match delim {
             Chars => {
