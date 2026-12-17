@@ -65,7 +65,6 @@ struct Args {
 type Reader = BufReader<Box<dyn Read>>;
 type Writer<'a> = BufWriter<StdoutLock<'a>>;
 
-#[inline]
 fn process_lines(
     reader: &mut Reader,
     writer: &mut Writer,
@@ -73,22 +72,8 @@ fn process_lines(
     sep: &str,
     delim: &Split,
 ) {
-    use Split::*;
-
     let mut buffer = String::new();
     let mut line = String::new();
-
-    macro_rules! collect {
-        ($iter:expr) => {
-            if let Some(first) = $iter.next() {
-                buffer.push_str(first);
-                for s in $iter {
-                    buffer.push_str(sep);
-                    buffer.push_str(s);
-                }
-            }
-        };
-    }
 
     loop {
         line.clear();
@@ -109,29 +94,45 @@ fn process_lines(
             }
         }
 
-        match delim {
-            Chars => {
-                let mut iter = filter.filter(line.chars());
-                if let Some(first) = iter.next() {
-                    buffer.push(first);
-                    for c in iter {
-                        buffer.push_str(sep);
-                        buffer.push(c);
-                    }
-                }
-            }
-            Spaces => {
-                let mut iter = filter.filter(line.split_whitespace());
-                collect!(iter)
-            }
-            Delim(d) => {
-                let mut iter = filter.filter(line.split(d));
-                collect!(iter)
-            }
-        }
+        line_extract(filter, &line, &mut buffer, sep, delim);
 
         if let Err(err) = writeln!(writer, "{}", buffer) {
             eprintln!("{}", err);
+        }
+    }
+}
+
+fn line_extract(filter: &mut Filter, line: &str, buffer: &mut String, sep: &str, delim: &Split) {
+    use Split::*;
+    macro_rules! collect {
+        ($iter:expr) => {
+            if let Some(first) = $iter.next() {
+                buffer.push_str(first);
+                for s in $iter {
+                    buffer.push_str(sep);
+                    buffer.push_str(s);
+                }
+            }
+        };
+    }
+    match delim {
+        Chars => {
+            let mut iter = filter.filter(line.chars());
+            if let Some(first) = iter.next() {
+                buffer.push(first);
+                for c in iter {
+                    buffer.push_str(sep);
+                    buffer.push(c);
+                }
+            }
+        }
+        Spaces => {
+            let mut iter = filter.filter(line.split_whitespace());
+            collect!(iter)
+        }
+        Delim(d) => {
+            let mut iter = filter.filter(line.split(d));
+            collect!(iter)
         }
     }
 }
